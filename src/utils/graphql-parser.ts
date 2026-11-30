@@ -35,6 +35,43 @@ export const parseArgs = (argsString: string): Array<{ name: string; type: strin
 };
 
 /**
+ * Reduce a schema to what the parser reads: remove descriptions ("""block""" and
+ * "line"), # comments and directives (`@all`, `@eq`, `@whereConditions(columns: [..])`).
+ * Description text can hold colons and braces that would be read as fields or end a
+ * type early, and a directive's own parentheses would end a field's argument list
+ * early. None of these change a field's name or type.
+ */
+const stripDescriptionsAndComments = (schema: string): string =>
+  schema
+    .replace(/"""[\s\S]*?"""/g, '')
+    .replace(/"(?:[^"\\\n]|\\.)*"/g, '""')
+    .replace(/#[^\n]*/g, '')
+    .replace(/@\w+(?:\s*\([^()]*\))?/g, '');
+
+// A type reference such as `String`, `ID!`, `[Project!]!` or `[[Int]]`. Matching the
+// reference itself, rather than the rest of the line, keeps fields that share a line
+// (`type Query { a: String b: Int }`) apart and leaves trailing directives out of the type.
+const TYPE_REF = '(?:\\[\\s*)*[A-Za-z_]\\w*\\s*!?(?:\\s*\\]\\s*!?)*';
+
+/**
+ * Read the fields out of a type body: `name(args): Type` entries separated by
+ * newlines or spaces.
+ */
+const parseFields = (body: string): GraphQLField[] => {
+  const fields: GraphQLField[] = [];
+  const fieldRegex = new RegExp(`(\\w+)(\\([^)]*\\))?\\s*:\\s*(${TYPE_REF})`, 'g');
+  let match;
+  while ((match = fieldRegex.exec(body)) !== null) {
+    fields.push({
+      name: match[1],
+      type: match[3].replace(/\s+/g, ''),
+      args: match[2] ? parseArgs(match[2]) : undefined
+    });
+  }
+  return fields;
+};
+
+/**
  * Parse GraphQL schema content and extract queries, mutations, subscriptions, and types
  * @param schemaContent - Raw GraphQL schema string
  * @returns Parsed schema with all operations and types
@@ -47,76 +84,29 @@ export const parseGraphQLSchema = (schemaContent: string): ParsedSchema => {
     types: []
   };
 
-  // Parse Query type
-  const queryMatch = schemaContent.match(/type\s+Query\s*\{([^}]*)\}/s);
-  if (queryMatch) {
-    const queryBody = queryMatch[1];
-    const fieldRegex = /(\w+)(\([^)]*\))?\s*:\s*([^\n]+)/g;
-    let match;
-    while ((match = fieldRegex.exec(queryBody)) !== null) {
-      parsed.queries.push({
-        name: match[1],
-        type: match[3].trim(),
-        args: match[2] ? parseArgs(match[2]) : undefined
-      });
-    }
-  }
+  const schema = stripDescriptionsAndComments(schemaContent);
 
-  // Parse Mutation type
-  const mutationMatch = schemaContent.match(/type\s+Mutation\s*\{([^}]*)\}/s);
-  if (mutationMatch) {
-    const mutationBody = mutationMatch[1];
-    const fieldRegex = /(\w+)(\([^)]*\))?\s*:\s*([^\n]+)/g;
-    let match;
-    while ((match = fieldRegex.exec(mutationBody)) !== null) {
-      parsed.mutations.push({
-        name: match[1],
-        type: match[3].trim(),
-        args: match[2] ? parseArgs(match[2]) : undefined
-      });
-    }
-  }
-
-  // Parse Subscription type
-  const subscriptionMatch = schemaContent.match(/type\s+Subscription\s*\{([^}]*)\}/s);
-  if (subscriptionMatch) {
-    const subscriptionBody = subscriptionMatch[1];
-    const fieldRegex = /(\w+)(\([^)]*\))?\s*:\s*([^\n]+)/g;
-    let match;
-    while ((match = fieldRegex.exec(subscriptionBody)) !== null) {
-      parsed.subscriptions.push({
-        name: match[1],
-        type: match[3].trim(),
-        args: match[2] ? parseArgs(match[2]) : undefined
-      });
-    }
-  }
+  const rootFields = (typeName: string): GraphQLField[] => {
+    const match = schema.match(new RegExp(`type\\s+${typeName}\\s*\\{([^}]*)\\}`, 's'));
+    return match ? parseFields(match[1]) : [];
+  };
+  parsed.queries = rootFields('Query');
+  parsed.mutations = rootFields('Mutation');
+  parsed.subscriptions = rootFields('Subscription');
 
   // Parse all other types (excluding Query, Mutation, Subscription, and scalars)
   const typeRegex = /type\s+(\w+)(?!\s*@)\s*\{([^}]*)\}/gs;
   let typeMatch;
-  while ((typeMatch = typeRegex.exec(schemaContent)) !== null) {
+  while ((typeMatch = typeRegex.exec(schema)) !== null) {
     const typeName = typeMatch[1];
     // Skip Query, Mutation, and Subscription as they're already parsed
     if (typeName === 'Query' || typeName === 'Mutation' || typeName === 'Subscription') {
       continue;
     }
-    
-    const typeBody = typeMatch[2];
-    const fields: GraphQLField[] = [];
-    const fieldRegex = /(\w+)(\([^)]*\))?\s*:\s*([^\n]+)/g;
-    let fieldMatch;
-    while ((fieldMatch = fieldRegex.exec(typeBody)) !== null) {
-      fields.push({
-        name: fieldMatch[1],
-        type: fieldMatch[3].trim(),
-        args: fieldMatch[2] ? parseArgs(fieldMatch[2]) : undefined
-      });
-    }
-    
+
     parsed.types.push({
       name: typeName,
-      fields
+      fields: parseFields(typeMatch[2])
     });
   }
 
