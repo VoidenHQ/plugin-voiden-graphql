@@ -34,7 +34,6 @@ class SchemaViewerErrorBoundary extends React.Component<
   }
 }
 import { Eye, Pen, ExternalLink, FileDown, Link, Loader2, X, CircleX } from "lucide-react";
-import { Buffer } from "buffer";
 import {
   GraphQLField,
   GraphQLType,
@@ -46,6 +45,7 @@ import {
 } from "../utils/graphql-parser";
 import { extractOperations, parseQuerySelections } from "../utils/query-parser";
 import { buildIntrospectionRequestParts, sectionContent, type DocNode } from "../lib/requestHeaders";
+import { decodeResponseBody } from "../lib/responseBody";
 import { generateQuery } from "../utils/query-generator";
 
 export const createGqlBodyNode = (NodeViewWrapper: any, CodeEditor: any) => {
@@ -129,13 +129,34 @@ export const createGqlBodyNode = (NodeViewWrapper: any, CodeEditor: any) => {
       return found.trim();
     };
 
+    // The editor records the open file's path (editor.storage.source) when it finishes
+    // creating, which can be a moment after this block mounts. Anything run at mount
+    // time has to wait for it, or {{variables}} that come from the file's folder
+    // can't be resolved. A file that was never saved has no path; that is `null`,
+    // not `undefined`, so it ends the wait too.
+    const currentFilePath = (): string | undefined => {
+      const source = (props.editor.storage as any)?.source;
+      return typeof source === 'string' && source ? source : undefined;
+    };
+    const waitForFilePath = async (timeoutMs = 1500): Promise<string | undefined> => {
+      const deadline = Date.now() + timeoutMs;
+      while ((props.editor.storage as any)?.source === undefined && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      return currentFilePath();
+    };
+
     // Introspection goes through the same credentials as a normal run: the
     // request's auth, header and cookie blocks, taken from this request's
     // section of the document. Without them an endpoint that needs a token
     // answers 401 and the schema can never load.
-    const buildIntrospectionRequest = (url: string) => {
+    const buildIntrospectionRequest = async (url: string, requestFilePath?: string) => {
       const section = sectionContent(props.editor.getJSON().content as DocNode[], findQueryNode()?.attrs?.uid);
-      const { headers, queryParams } = buildIntrospectionRequestParts(section);
+      const resolveVariables = async (text: string): Promise<string> =>
+        (await (window as any).electron?.env?.replaceVariables?.(text, requestFilePath)) ?? text;
+      const { headers, queryParams, auth } = await buildIntrospectionRequestParts(section, resolveVariables);
+      // The file's path lets the main process resolve {{variables}} the way a normal
+      // run does, including folder-level .env files next to this request.
       return {
         method: 'POST',
         url,
@@ -143,6 +164,8 @@ export const createGqlBodyNode = (NodeViewWrapper: any, CodeEditor: any) => {
         body: JSON.stringify({ query: introspectionQuery }),
         queryParams,
         pathParams: [],
+        ...(requestFilePath ? { metadata: { requestFilePath } } : {}),
+        ...(auth ? { auth } : {}),
       };
     };
 
@@ -271,15 +294,14 @@ export const createGqlBodyNode = (NodeViewWrapper: any, CodeEditor: any) => {
       setIsConnecting(true);
       setConnectionError('');
       try {
-        const requestState = buildIntrospectionRequest(requestUrl);
+        const requestState = await buildIntrospectionRequest(requestUrl, currentFilePath());
         const response = await (window as any).electron?.request?.sendSecure(requestState);
         if (!response || !response.status || response.status < 200 || response.status >= 300) {
           throw new Error(`HTTP ${response?.status || 'N/A'}: ${response?.statusText || 'Unknown error'}`);
         }
         let data;
         if (response.body) {
-          const buffer = Buffer.from(response.body);
-          const bodyText = buffer.toString();
+          const bodyText = decodeResponseBody(response.body);
           try { data = JSON.parse(bodyText); }
           catch (e) { throw new Error('Invalid JSON response. Make sure the URL points to a GraphQL endpoint.'); }
         } else {
@@ -373,7 +395,7 @@ export const createGqlBodyNode = (NodeViewWrapper: any, CodeEditor: any) => {
       const url = props.node.attrs.schemaUrl;
       if (!url) return;
       try {
-        const requestState = buildIntrospectionRequest(url);
+        const requestState = await buildIntrospectionRequest(url, await waitForFilePath());
         const response = await (window as any).electron?.request?.sendSecure(requestState);
         if (!response || !response.status || response.status < 200 || response.status >= 300) {
           // Drop the stale schemaUrl so the schema selector falls back to the
@@ -385,8 +407,7 @@ export const createGqlBodyNode = (NodeViewWrapper: any, CodeEditor: any) => {
         }
         let data;
         if (response.body) {
-          const buffer = Buffer.from(response.body);
-          const bodyText = buffer.toString();
+          const bodyText = decodeResponseBody(response.body);
           try { data = JSON.parse(bodyText); } catch (e) { return; }
         } else { return; }
         const parsedSchema = parseIntrospectionToSchema(data);
