@@ -124,6 +124,13 @@ function buildFragmentsForType(
       ? fieldStrs.join('\n    ')
       : '';
     
+    // A scalar or enum result (`hello: String`) has no fields to select: `hello { }` is
+    // invalid GraphQL. Types with no fields are those the schema doesn't define as objects
+    // (built-in scalars, custom scalars, enums).
+    if (!returnType || returnType.fields.length === 0) {
+      return `  ${operation!.name}${argsStr}`;
+    }
+
     return `  ${operation!.name}${argsStr} {\n    ${fieldsStr}\n  }`;
   });
 }

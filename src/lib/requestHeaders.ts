@@ -82,6 +82,13 @@ export function readAuth(content: DocNode[] | undefined): RequestAuth | undefine
   if (authType === 'bearer') finalConfig = { token: config.token || '' };
   else if (authType === 'basic') finalConfig = { username: config.username || '', password: config.password || '' };
   else if (authType === 'apiKey') finalConfig = { key: config.key || '', value: config.value || '', in: config.add_to || 'header' };
+  // The remaining types are mapped like the core's parseAuthNode. Without this the table
+  // keys (consumer_key, access_token, ...) stay unmapped and the request goes out with
+  // empty credentials.
+  else if (authType === 'oauth1') finalConfig = { consumerKey: config.consumer_key || '', consumerSecret: config.consumer_secret || '', token: config.access_token || '', tokenSecret: config.token_secret || '', signatureMethod: config.signature_method || 'HMAC-SHA1' };
+  else if (authType === 'digest') finalConfig = { username: config.username || '', password: config.password || '', realm: config.realm || '', algorithm: config.algorithm || 'MD5' };
+  else if (authType === 'ntlm') finalConfig = { username: config.username || '', password: config.password || '', domain: config.domain || '', workstation: config.workstation || '' };
+  else if (authType === 'awsSignature') finalConfig = { accessKey: config.access_key || '', secretKey: config.secret_key || '', sessionToken: config.session_token || '', region: config.region || 'us-east-1', service: config.service || 'execute-api' };
   else if (authType === 'oauth2') {
     let oauth2Attrs: any = {};
     try {
@@ -124,16 +131,55 @@ export function sectionContent(content: DocNode[] | undefined, queryUid?: string
 }
 
 /**
+ * The OAuth 1.0 Authorization header a normal run sends (sendRequestHybrid.ts): the
+ * PLAINTEXT signature method, whatever signature method the block names. The secrets
+ * are resolved before they are URI-encoded, because the encoding would hide any
+ * {{variable}} from the main process.
+ */
+async function oauth1Header(
+  config: Record<string, any>,
+  resolveVariables: (text: string) => Promise<string>,
+): Promise<string> {
+  const parts: string[] = [];
+  if (config.consumerKey) parts.push(`oauth_consumer_key="${config.consumerKey}"`);
+  if (config.token) parts.push(`oauth_token="${config.token}"`);
+  parts.push('oauth_signature_method="PLAINTEXT"');
+  let signature = `${config.consumerSecret || ''}&${config.tokenSecret || ''}`;
+  try {
+    signature = (await resolveVariables(signature)) ?? signature;
+  } catch {
+    // Unresolved variables are left for the main process to report.
+  }
+  parts.push(`oauth_signature="${encodeURIComponent(signature)}"`);
+  parts.push(`oauth_timestamp="${Math.floor(Date.now() / 1000)}"`);
+  parts.push(`oauth_nonce="${Math.random().toString(36).substring(2)}"`);
+  parts.push('oauth_version="1.0"');
+  return `OAuth ${parts.join(', ')}`;
+}
+
+/**
+ * Auth types the main process applies, because they sign or answer the request as it is finally
+ * sent: AWS Signature, Hawk, Digest and NTLM. The other types are added to the headers here.
+ */
+const MAIN_PROCESS_AUTH_TYPES = ['aws-signature', 'hawk', 'digest-auth', 'ntlm'];
+
+/**
  * Headers and query params for an introspection request against `section`:
  * Content-Type, the request's header and cookie blocks, and credentials from
- * its auth block. Bearer, basic and API-key auth are applied; other auth types
- * need the app's own request pipeline and are not sent for introspection.
+ * its auth block. Bearer, basic, API-key, OAuth 1.0 and OAuth 2.0 auth are applied,
+ * as on a normal run. AWS Signature, Hawk, Digest and NTLM are returned as `auth` for the
+ * main process to apply, as it does for every other request.
  * {{variables}} are left raw — sendSecure resolves them.
  */
-export function buildIntrospectionRequestParts(section: DocNode[]): {
+export async function buildIntrospectionRequestParts(
+  section: DocNode[],
+  resolveVariables: (text: string) => Promise<string> = async (text) => text,
+): Promise<{
   headers: HeaderRow[];
   queryParams: HeaderRow[];
-} {
+  /** The auth block, for the types the main process applies to the finished request. */
+  auth?: RequestAuth;
+}> {
   const headers: HeaderRow[] = [];
   const queryParams: HeaderRow[] = [];
   const setHeader = (key: string, value: string) => {
@@ -153,6 +199,13 @@ export function buildIntrospectionRequestParts(section: DocNode[]): {
     } else if (auth.type === 'api-key' && auth.config.key) {
       if (auth.config.in === 'query') queryParams.push({ key: auth.config.key, value: auth.config.value || '', enabled: true });
       else setHeader(auth.config.key, auth.config.value || '');
+    } else if (auth.type === 'oauth1') {
+      setHeader('Authorization', await oauth1Header(auth.config, resolveVariables));
+    } else if (auth.type === 'oauth2' && auth.config.accessToken) {
+      // The token is a {{process.<prefix>_access_token}} placeholder, resolved by the
+      // main process like any other runtime variable. Same placement as a normal run.
+      if (auth.config.addTokenTo === 'query') queryParams.push({ key: 'access_token', value: auth.config.accessToken, enabled: true });
+      else setHeader('Authorization', `${auth.config.headerPrefix || auth.config.tokenType || 'Bearer'} ${auth.config.accessToken}`);
     }
   }
 
@@ -167,5 +220,5 @@ export function buildIntrospectionRequestParts(section: DocNode[]): {
     else headers.push({ key: 'Cookie', value: cookieString, enabled: true });
   }
 
-  return { headers, queryParams };
+  return { headers, queryParams, auth: auth && MAIN_PROCESS_AUTH_TYPES.includes(auth.type) ? auth : undefined };
 }
