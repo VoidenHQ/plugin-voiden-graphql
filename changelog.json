@@ -1,5 +1,20 @@
 [
   {
+    "version": "v1.1.1",
+    "date": "04/12/2026",
+    "title": "Fix: Schema Parsing and Auth on Schema Fetch",
+    "changes": {
+      "Fixed": [
+        "Schemas written on one line and Lighthouse schemas with directives now parse correctly.",
+        "Generated queries no longer add empty braces after scalar and enum fields.",
+        "Fetching the schema no longer fails with \"Cannot read properties of undefined (reading 'from')\".",
+        "Fetching the schema now resolves {{variables}}, including ones from a folder .env.",
+        "Fetching the schema now sends OAuth 2.0, OAuth 1.0, AWS, Hawk, Digest and NTLM auth.",
+        "GraphQL requests with an OAuth 1.0 block no longer go out with empty credentials."
+      ]
+    }
+  },
+  {
     "version": "v1.1.0",
     "date": "26/11/2026",
     "title": "Fix: Schema Import From File and URL",
