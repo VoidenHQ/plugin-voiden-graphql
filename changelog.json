@@ -1,5 +1,16 @@
 [
   {
+    "version": "v1.1.2",
+    "date": "21/12/2026",
+    "title": "Fix: Imported Auth on Schema Fetch",
+    "changes": {
+      "Fixed": [
+        "Fetching the schema now sends Auth, Headers and Cookies blocks imported from another file.",
+        "Reopening the app with a saved schema URL now sends imported auth on the automatic fetch."
+      ]
+    }
+  },
+  {
     "version": "v1.1.1",
     "date": "04/12/2026",
     "title": "Fix: Schema Parsing and Auth on Schema Fetch",
