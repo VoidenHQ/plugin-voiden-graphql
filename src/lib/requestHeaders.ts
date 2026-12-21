@@ -115,6 +115,41 @@ export function readAuth(content: DocNode[] | undefined): RequestAuth | undefine
 }
 
 /**
+ * Replaces imported (linkedBlock) nodes with the blocks they point to, so an
+ * Auth or Headers block shared from another file counts like one written in
+ * the request itself. Without it a schema fetch would leave the imported
+ * credentials out and the endpoint would answer 401/403.
+ *
+ * `expand` is the app's expandLinkedBlocksInDoc. If it is missing or fails,
+ * the document is returned as it was, so a schema fetch still goes out.
+ */
+export async function withLinkedBlocksExpanded(
+  content: DocNode[] | undefined,
+  expand?: (doc: any, options?: any) => Promise<any>,
+  { retries = 3, delayMs = 400 }: { retries?: number; delayMs?: number } = {},
+): Promise<DocNode[]> {
+  const nodes = content ?? [];
+  if (!expand || !nodes.some((n) => n.type === 'linkedBlock')) return nodes;
+  // Right after the app starts, a restored tab can ask for its schema before the active
+  // project is known, so the imported file can't be found yet. Try again a few times
+  // while imports are still unresolved; a link that is really broken costs only this wait.
+  let current = nodes;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const expanded = await expand({ type: 'doc', content: nodes }, { forceRefresh: true });
+      if (Array.isArray(expanded?.content)) {
+        current = expanded.content;
+        if (!current.some((n) => n.type === 'linkedBlock')) return current;
+      }
+    } catch {
+      // keep what we have and try again
+    }
+    if (attempt < retries && delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+  }
+  return current;
+}
+
+/**
  * The slice of the document that makes up one request: the nodes around the
  * gqlquery with the given uid, up to the neighbouring request-separators.
  * A multi-request file keeps each request's auth/headers in its own section.

@@ -1,12 +1,13 @@
 {
   "name": "@voiden/plugin-voiden-graphql",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "type": "module",
   "private": false,
   "description": "GraphQL client with schema importer for building queries through a dedicated UI or editing manually. Supports queries, mutations, subscriptions with variables. Builds its own requests with auto-generated headers and POST method",
   "main": "./src/plugin.ts",
   "scripts": {
     "build": "node build.mjs",
+    "test": "node --test tests/*.test.mjs",
     "release": "node build.mjs && node generate-manifest.mjs"
   },
   "peerDependencies": {

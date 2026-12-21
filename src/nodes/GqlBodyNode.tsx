@@ -44,11 +44,15 @@ import {
   isOperationInQuery,
 } from "../utils/graphql-parser";
 import { extractOperations, parseQuerySelections } from "../utils/query-parser";
-import { buildIntrospectionRequestParts, sectionContent, type DocNode } from "../lib/requestHeaders";
+import { buildIntrospectionRequestParts, sectionContent, withLinkedBlocksExpanded, type DocNode } from "../lib/requestHeaders";
 import { decodeResponseBody } from "../lib/responseBody";
 import { generateQuery } from "../utils/query-generator";
 
-export const createGqlBodyNode = (NodeViewWrapper: any, CodeEditor: any) => {
+export const createGqlBodyNode = (
+  NodeViewWrapper: any,
+  CodeEditor: any,
+  expandLinkedBlocksInDoc?: (doc: any, options?: any) => Promise<any>,
+) => {
   const getDefaultTemplate = (type: string) => {
     switch (type) {
       case 'mutation':
@@ -151,7 +155,10 @@ export const createGqlBodyNode = (NodeViewWrapper: any, CodeEditor: any) => {
     // section of the document. Without them an endpoint that needs a token
     // answers 401 and the schema can never load.
     const buildIntrospectionRequest = async (url: string, requestFilePath?: string) => {
-      const section = sectionContent(props.editor.getJSON().content as DocNode[], findQueryNode()?.attrs?.uid);
+      // Imported blocks (e.g. an Auth block shared from _blocks/*.void) are only pointers in
+      // the editor JSON, so they are resolved first, the way a normal run does.
+      const doc = await withLinkedBlocksExpanded(props.editor.getJSON().content as DocNode[], expandLinkedBlocksInDoc);
+      const section = sectionContent(doc, findQueryNode()?.attrs?.uid);
       const resolveVariables = async (text: string): Promise<string> =>
         (await (window as any).electron?.env?.replaceVariables?.(text, requestFilePath)) ?? text;
       const { headers, queryParams, auth } = await buildIntrospectionRequestParts(section, resolveVariables);
