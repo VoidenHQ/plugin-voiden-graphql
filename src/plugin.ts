@@ -34,7 +34,7 @@ export default function createGraphQLPlugin(context: PluginContext) {
       const GraphQLVariablesNode = createGraphQLVariablesNode(NodeViewWrapper, CodeEditor, RequestBlockHeader);
       const GraphQLSubscriptionEventsNode = createGraphQLSubscriptionEventsNode(NodeViewWrapper, context, CodeEditor);
       const GqlUrlNode = createGqlUrlNode(NodeViewWrapper, useSendRestRequest);
-      const GqlBodyNode = createGqlBodyNode(NodeViewWrapper, CodeEditor);
+      const GqlBodyNode = createGqlBodyNode(NodeViewWrapper, CodeEditor, (context as any).helpers?.expandLinkedBlocksInDoc);
 
       // Register nodes
       context.registerVoidenExtension(GraphQLQueryNode);
